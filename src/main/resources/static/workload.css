@@ -191,3 +191,21 @@ body textarea{width:100%;font:inherit;border:1px solid var(--line);border-radius
 @media (min-width:901px) {
     .task-totals .stats { grid-template-columns:repeat(6,minmax(0,1fr)); }
 }
+
+.sources { margin-left:auto; display:flex; background:#0c1a2c; padding:3px; border-radius:10px; }
+.sources button { font-size:13px; padding:6px 12px; border:0; color:var(--sub); background:transparent; cursor:pointer; }
+.sources button[aria-pressed=true] { color:#fff; background:#30527c; font-weight:600; }
+#real[aria-pressed=true] { background:#12675f; }
+#person { padding:7px 10px; max-width:100%; }
+#identity small { display:block; }
+.sync-info { text-align:right; }
+.state-list .item, .origins { overflow-wrap:anywhere; }
+body .real-states { grid-auto-flow:row; grid-template-columns:repeat(auto-fit,minmax(110px,1fr)); }
+body .real-stats { grid-template-columns:repeat(auto-fit,minmax(108px,1fr)); }
+.source-note { display:block; margin-top:10px; }
+@media(max-width:600px) {
+  .sync-info {text-align:left}
+  .sources {margin-left:0}
+  .sources button {padding:6px 8px}
+  .origins.real-table :is(td,th) {font-size:11px; padding:8px 2px}
+}

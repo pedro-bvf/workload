@@ -40,7 +40,7 @@ const button = (key, value, text, attrs = '') => `<button data-${key}="${value}"
 const link = (index, label) => button('tab', index, label + ' →', 'class="link"');
 const bar = (percent, color = 'blue') =>
     `<div class="track"><i style="width:${percent}%;background:var(--${color})"></i></div>`;
-const shortcuts = {
+const demoShortcuts = {
     Recebidas: {origin: ['Recebidas no mês']},
     Transitadas: {origin: ['Transitadas']},
     Concluídas: {state: ['Resolvidas', 'Fechadas']},
@@ -54,6 +54,8 @@ const shortcuts = {
     Revistos: {participation: ['Colaboração'], review: ['Revistos']},
     'Dos quais aprovados': {participation: ['Colaboração'], review: ['Aprovados']}
 };
+
+let shortcuts = demoShortcuts;
 
 function shortcut(label, body) {
     return button('shortcut', label, body, `class="metric" aria-controls="list-results" title="Ver lista · ${label}"`);
@@ -73,11 +75,12 @@ function navigation() {
     const quarter = year.slice(start, start + 3);
     const picker = `<div class="row">
         ${button('month', month - 3, '‹ Anterior', start === 0 ? 'disabled' : '')}
-        <b>${start / 3 + 1}º trimestre · 2026</b>
+        <b>${start / 3 + 1}º trimestre · ${year[0].month.slice(0,4)}</b>
         ${button('month', month + 3, 'Seguinte ›', start === 9 ? 'disabled' : '')}</div>`;
     const buttons = '<div class="months">' + quarter.map((_, i) =>
         button('month', start + i, names[start + i], `aria-pressed="${start+i === month}"`)).join('') + '</div>';
     if (tab !== 0) return picker + buttons;
+    if (realMode) return picker + realChart(quarter, start, buttons);
     const ratio = d => d.capacityHours && !d.hasUnknownEffort ? d.assignedHours / d.capacityHours : null;
     const scale = Math.max(1.25, ...quarter.map(ratio));
     const chart = quarter.map((d, i) => {
@@ -233,7 +236,7 @@ function matchesFilters(entry, except) {
 }
 
 function filterOptions(field) {
-    if (field === 'state') return [...taskStates.keys()];
+    if (!realMode && field === 'state') return [...taskStates.keys()];
     const labels = new Set(activeList.rows.flatMap(entry => valuesFor(entry, field)));
     if (field === 'priority') return [...new Set([...priorityColors.keys(), ...labels])].filter(x => labels.has(x));
     return [...labels].sort((a,b) => a.localeCompare(b, 'pt'));
@@ -249,7 +252,7 @@ function cardsFor(field) {
 }
 
 function filterCards() {
-    const summaryFields = tab === 1 ? taskSummaryFields : mrSummaryFields;
+    const summaryFields = realMode ? ['origin','result','state','flags','events'] : tab === 1 ? taskSummaryFields : mrSummaryFields;
     const groups = Object.entries(activeList.facets)
         .filter(([field]) => !summaryFields.includes(field))
         .map(([field, title]) =>
@@ -278,7 +281,7 @@ function updateResults() {
     const mrSelectionSize = mrSummaryFields.filter(field => selectedFilters.has(field)).length;
     for (const control of view.querySelectorAll('[data-shortcut]')) {
         const preset = Object.entries(shortcuts[control.dataset.shortcut]);
-        const active = (tab === 1 || preset.length === mrSelectionSize) && preset.every(([field, values]) => {
+        const active = (realMode || tab === 1 || preset.length === mrSelectionSize) && preset.every(([field, values]) => {
             const selected = selectedFilters.get(field);
             return selected?.size === values.length && values.every(value => selected.has(value));
         });
@@ -307,7 +310,7 @@ function changeFilter(control) {
     if (control.id === 'clear-filters') {
         selectedFilters.clear();
     } else if (preset) {
-        const fields = tab === 1 ? Object.keys(shortcuts[preset]) : mrSummaryFields;
+        const fields = realMode || tab === 1 ? Object.keys(shortcuts[preset]) : mrSummaryFields;
         fields.forEach(field => selectedFilters.delete(field));
         if (!deselect) {
             for (const [field, values] of Object.entries(shortcuts[preset])) {
@@ -467,55 +470,129 @@ function content(d) {
 }
 
 function render() {
-    nav.innerHTML = tabs.map((label,i) => button('tab',i,label,`aria-pressed="${tab===i}"`)).join('');
-    view.innerHTML = (tab === 3 ? '' : navigation()) + content(year[month]);
-    if (selections[tab]) updateResults();
+    activeList = null;
+    shortcuts = realMode ? realShortcuts : demoShortcuts;
+    const available = realMode ? tabs.slice(0,4) : tabs;
+    nav.innerHTML = available.map((label,i) => button('tab',i,label,`aria-pressed="${tab===i}"`)).join('');
+    const current = year[month];
+    if (realMode) showRealIdentity(current);
+    view.innerHTML = (tab === 3 ? '' : navigation()) + (realMode ? realContent(current) : content(current));
+    if (activeList) updateResults();
 }
 
-function selectLocation() {
-    const params = new URLSearchParams(location.search);
-    const index = year.findIndex(d => d.month === params.get('mes'));
-    const nextMonth = index < 0 ? 11 : index;
-    if (nextMonth !== month) Object.values(selections).forEach(filters => filters.clear());
+const identity = document.querySelector('#identity');
+const demoIdentity = identity.innerHTML;
+const person = document.querySelector('#person');
+const yearPicker = document.querySelector('#real-year');
+const calendar = document.querySelector('#calendar');
+let realMode = false, requestId = 0, loaded = '', demoYear;
+const params = () => new URLSearchParams(location.search);
+function move(changes) {
+    const next = params();
+    for (const [k,v] of Object.entries(changes)) v == null ? next.delete(k) : next.set(k,v);
+    history.pushState(null,'','?' + next);
+    selectLocation();
+}
+
+async function readJson(path) {
+    const response = await fetch(path, {cache:'no-store'});
+    if (!response.ok) throw Error();
+    return response.json();
+}
+
+async function selectLocation() {
+    const id = ++requestId;
+    const query = params();
+    const real = query.get('dados') === 'reais';
+    const target = real ? 'real/' + (query.get('user') || '') + '/' + (query.get('ano') || '') : 'demo';
+    const switching = loaded !== target;
+    document.querySelector('#demo').setAttribute('aria-pressed',String(!real));
+    document.querySelector('#real').setAttribute('aria-pressed',String(real));
+    person.hidden = !real;
+    if (switching) {
+        loaded = '';
+        nav.innerHTML = identity.innerHTML = '';
+        view.textContent = 'A carregar atividade…';
+        calendar.textContent = '';
+        person.hidden = yearPicker.hidden = true;
+        try {
+            if (real) {
+                const users = await readJson('/api/atividade/real');
+                if (id !== requestId) return;
+                if (!users.length) {
+                    view.innerHTML = panel('Sem dados sincronizados', '<p>Executa ./sync.zsh jira ou ./sync.zsh gitlab e volta a selecionar Dados reais.</p>');
+                    return;
+                }
+                const user = query.get('user') || users[0];
+                person.replaceChildren(...users.map(u => new Option('@'+u,u)));
+                person.hidden = false;
+                person.value = user;
+                if (!users.includes(user)) throw Error();
+                const data = await readJson('/api/atividade/real?user='+encodeURIComponent(user));
+                if (id !== requestId) return;
+                const latest = Object.keys(data).sort().at(-1);
+                const years = [...new Set(Object.keys(data).map(key=>key.slice(0,4)))].sort();
+                const requested = query.get('ano') || query.get('mes')?.slice(0,4);
+                const selectedYear = years.includes(requested) ? requested : latest.slice(0,4);
+                yearPicker.replaceChildren(...years.map(y => new Option(y,y)));
+                yearPicker.value = selectedYear;
+                yearPicker.hidden = years.length === 1;
+                year = names.map((_,i) => {
+                    const key = selectedYear + '-' + String(i+1).padStart(2,'0');
+                    return {month:key,...data[key]};
+                });
+            } else {
+                if (!demoYear) {
+                    const {monthly} = await readJson('/api/atividade');
+                    const tasks = monthly.flatMap(d => d.tasks);
+                    demoYear = monthly.map(d => ({...d, end:d.cutoff,
+                        open:tasks.filter(e => e.date <= d.cutoff && (!e.completedDate || e.completedDate > d.cutoff)),
+                        closed:tasks.filter(e => e.completedDate?.startsWith(d.month) && e.completedDate <= d.cutoff)}));
+                }
+                if (id !== requestId) return;
+                year = demoYear;
+                identity.innerHTML = demoIdentity;
+            }
+        } catch {
+            if (id === requestId) view.textContent = 'Não foi possível carregar a atividade. Seleciona novamente a fonte ou outro colaborador.';
+            return;
+        }
+        loaded = target;
+        realMode = real;
+        calendar.textContent = yearPicker.hidden ? year[0].month.slice(0,4) : '';
+    }
+    const index = year.findIndex(d => d.month === query.get('mes'));
+    const nextMonth = index >= 0 ? index : real ? year.findLastIndex(d => d.jira || d.gitlab) : 11;
+    if (switching || nextMonth !== month) Object.values(selections).forEach(filters => filters.clear());
     month = nextMonth;
-    tab = tabs.findIndex((_,i) => String(i) === params.get('area'));
-    if (tab < 0) tab = 0;
+    tab = tabs.findIndex((_,i) => String(i) === query.get('area'));
+    if (tab < 0 || real && tab > 3) tab = 0;
     render();
 }
 
-async function loadActivity() {
-    const response = await fetch('/api/atividade');
-    if (!response.ok) throw Error();
-    const {monthly} = await response.json();
-    const tasks = monthly.flatMap(d => d.tasks);
-    year = monthly.map(d => {
-        const cutoff = d.cutoff;
-        return {...d, end:cutoff,
-            open:tasks.filter(e => e.date <= cutoff && (!e.completedDate || e.completedDate > cutoff)),
-            closed:tasks.filter(e => e.completedDate?.startsWith(d.month) && e.completedDate <= cutoff)};
-    });
-    selectLocation();
-    window.addEventListener('popstate',selectLocation);
-    document.querySelector('main').addEventListener('click', event => {
-        const control = event.target.closest('button');
-        if (!control || control.disabled) return;
-        if (control.matches('[data-shortcut], [data-field], #clear-filters')) return changeFilter(control);
-        const data = control.dataset;
-        const next = Number(data.month ?? data.jump ?? month);
-        const area = data.jump !== undefined ? 0 : Number(data.tab ?? tab);
-        if (next === month && area === tab) return;
-        const step = next - month;
-        const fromNav = nav.contains(control);
-        history.pushState(null,'','?mes=' + year[next].month + '&area=' + area);
-        selectLocation();
-        const focus = document.querySelector(data.tab !== undefined ? 'nav [aria-pressed=true]' : '.months [aria-pressed=true]');
-        const arrow = Math.abs(step) === 3 && data.month !== undefined
-            ? view.querySelector(`button[data-month="${next + step}"]:enabled`) : null;
-        (arrow || focus)?.focus({preventScroll:true});
-        if (!fromNav && (data.tab !== undefined || data.jump !== undefined)) window.scrollTo(0, 0);
-    });
-}
-
-loadActivity().catch(() => {
-    view.innerHTML = 'Não foi possível carregar a atividade. <a href="/atividade">Voltar à vista inicial</a>';
+document.querySelector('#demo').onclick = () => move({dados:null,user:null,ano:null,mes:year?.[month]?.month.replace(/^\d{4}/,'2026')});
+document.querySelector('#real').onclick = () => {
+    loaded = '';
+    move({dados:'reais',user:params().get('user')});
+};
+yearPicker.onchange = () => move({ano:yearPicker.value,mes:null});
+person.onchange = () => move({user:person.value});
+window.addEventListener('popstate',selectLocation);
+document.querySelector('main').addEventListener('click', event => {
+    const control = event.target.closest('button');
+    if (!control || control.disabled) return;
+    if (control.matches('[data-shortcut], [data-field], #clear-filters')) return changeFilter(control);
+    const data = control.dataset;
+    const next = Number(data.month ?? data.jump ?? month);
+    const area = data.jump !== undefined ? 0 : Number(data.tab ?? tab);
+    if (next === month && area === tab) return;
+    const step = next - month;
+    const fromNav = nav.contains(control);
+    move({mes:year[next].month,area});
+    const focus = document.querySelector(data.tab !== undefined ? 'nav [aria-pressed=true]' : '.months [aria-pressed=true]');
+    const arrow = Math.abs(step) === 3 && data.month !== undefined
+        ? view.querySelector(`button[data-month="${next + step}"]:enabled`) : null;
+    (arrow || focus)?.focus({preventScroll:true});
+    if (!fromNav && (data.tab !== undefined || data.jump !== undefined)) window.scrollTo(0, 0);
 });
+selectLocation();

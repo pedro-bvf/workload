@@ -29,6 +29,18 @@ public class JsonHttpClient {
 
     public JsonNode get(HttpRequest.Builder request, String required)
             throws IOException, InterruptedException {
+        var node = fetch(request);
+        if (!node.hasNonNull(required)) throw new IOException("resposta inesperada");
+        return node;
+    }
+
+    public JsonNode getArray(HttpRequest.Builder request) throws IOException, InterruptedException {
+        var node = fetch(request);
+        if (!node.isArray()) throw new IOException("lista inesperada");
+        return node;
+    }
+
+    private JsonNode fetch(HttpRequest.Builder request) throws IOException, InterruptedException {
         var response = client.send(request.timeout(requestTimeout)
                 .setHeader("Accept", "application/json").GET().build(), HttpResponse.BodyHandlers.ofByteArray());
         if (response.statusCode() != 200) throw new IOException("HTTP " + response.statusCode());
@@ -38,7 +50,7 @@ public class JsonHttpClient {
         } catch (IOException e) {
             throw new IOException("resposta inválida");
         }
-        if (node == null || !node.hasNonNull(required)) throw new IOException("resposta inesperada");
+        if (node == null) throw new IOException("resposta inesperada");
         return node;
     }
 }

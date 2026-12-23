@@ -25,6 +25,31 @@ public class JiraService {
         return client.currentUser().get("accountId").asText();
     }
 
+    public String accountIdByEmail(String email) throws IOException, InterruptedException {
+        return resolveAccount(List.of(email));
+    }
+
+    public String accountIdByUsername(String username, List<String> domains) throws IOException, InterruptedException {
+        return resolveAccount(domains.stream().map(domain -> username + "@" + domain.strip()).distinct().toList());
+    }
+
+    private String resolveAccount(List<String> emails) throws IOException, InterruptedException {
+        String id = null;
+        for (String email : emails) {
+            for (var candidate : client.usersByEmail(email)) {
+                if (!email.equalsIgnoreCase(candidate.path("emailAddress").asText())) continue;
+                if (id != null && !id.equals(candidate.path("accountId").asText(""))) {
+                    throw new IOException("Mais de uma conta Jira corresponde ao utilizador. Define JIRA_EMAIL_DOMAIN.");
+                }
+                id = candidate.path("accountId").asText("");
+            }
+        }
+        if (id == null || id.isBlank()) {
+            throw new IOException("Conta Jira não confirmada. Verifica o username, o domínio, a visibilidade do email e a permissão de pesquisa.");
+        }
+        return id;
+    }
+
     public JiraIssue issue(String key, String accountId) throws IOException, InterruptedException {
         var issue = client.issue(key);
         var fields = issue.path("fields");

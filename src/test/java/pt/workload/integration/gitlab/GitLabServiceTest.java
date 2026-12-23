@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import pt.workload.config.GitLabProperties;
 import pt.workload.config.Secret;
 
+import java.io.IOException;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -26,5 +27,24 @@ class GitLabServiceTest {
         assertTrue(mr.authoredByAccount());
         assertTrue(mr.referencesIssue());
         assertFalse(gitlab.mergeRequest("team/app", 8, id, "TEST-1").referencesIssue());
+    }
+
+    @Test
+    void resolvesTargetByUsernameWithoutChangingCredentials() throws Exception {
+        var http = responses(Map.of("https://gitlab.example.org/api/v4/users?username=ana", """
+                [{"id":45,"username":"Ana"}]"""));
+        var gitlab = new GitLabService(new GitLabClient(http, properties));
+        assertEquals(45, gitlab.userByUsername("ana").id());
+    }
+
+    @Test
+    void rejectsUnknownOrAmbiguousGitLabUsername() {
+        for (String matches : new String[]{"[]", """
+                [{"id":12,"username":"ana2"}]""", """
+                [{"id":12,"username":"ana"},{"id":13,"username":"ana"}]"""}) {
+            var http = responses(Map.of("https://gitlab.example.org/api/v4/users?username=ana", matches));
+            var gitlab = new GitLabService(new GitLabClient(http, properties));
+            assertThrows(IOException.class, () -> gitlab.userByUsername("ana"));
+        }
     }
 }

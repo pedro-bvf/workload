@@ -44,4 +44,39 @@ class JiraServiceTest {
         var jira = new JiraService(new JiraClient(responses(Map.of()), invalid));
         assertThrows(IOException.class, jira::currentAccountId);
     }
+
+    @Test
+    void selectsExactCorporateEmailWithOriginalCredentials() throws Exception {
+        var http = responses(Map.of("https://jira.example.org/demo/rest/api/3/user/search?query=ana%40example.org", """
+                [{"accountId":"other","emailAddress":"ana2@example.org"},
+                 {"accountId":"target","emailAddress":"Ana@example.org"}]"""));
+        assertEquals("target", new JiraService(new JiraClient(http, properties)).accountIdByEmail("ana@example.org"));
+    }
+
+    @Test
+    void rejectsHiddenMissingOrAmbiguousAccounts() {
+        for (String matches : new String[]{"[]", """
+                [{"accountId":"hidden","displayName":"ana"}]""", """
+                [{"accountId":"first","emailAddress":"ana@example.org"},
+                 {"accountId":"second","emailAddress":"ana@example.org"}]"""}) {
+            var http = responses(Map.of("https://jira.example.org/demo/rest/api/3/user/search?query=ana%40example.org", matches));
+            var jira = new JiraService(new JiraClient(http, properties));
+            assertThrows(IOException.class, () -> jira.accountIdByEmail("ana@example.org"));
+        }
+    }
+
+    @Test
+    void matchesAcrossDomainsAndRejectsConflictingAccounts() throws Exception {
+        var data = new java.util.HashMap<String, String>();
+        String prefix = "https://jira.example.org/demo/rest/api/3/user/search?query=ana%40example.";
+        data.put(prefix + "org", "[]");
+        data.put(prefix + "es", """
+                [{"accountId":"second","emailAddress":"ana@example.es"}]""");
+        var jira = new JiraService(new JiraClient(responses(data), properties));
+        var domains = java.util.List.of("example.org", "example.es");
+        assertEquals("second", jira.accountIdByUsername("ana", domains));
+        data.put(prefix + "org", """
+                [{"accountId":"first","emailAddress":"ana@example.org"}]""");
+        assertThrows(IOException.class, () -> jira.accountIdByUsername("ana", domains));
+    }
 }

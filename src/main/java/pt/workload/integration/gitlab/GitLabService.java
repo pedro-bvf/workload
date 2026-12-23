@@ -22,6 +22,16 @@ public class GitLabService {
         return new GitLabUser(user.get("id").asLong(), user.path("username").asText());
     }
 
+    public GitLabUser userByUsername(String username) throws IOException, InterruptedException {
+        var users = client.usersByUsername(username);
+        if (users.size() != 1 || !username.equalsIgnoreCase(users.path(0).path("username").asText())
+                || users.path(0).path("id").asLong() <= 0) {
+            throw new IOException("Não foi possível confirmar uma única conta GitLab com este username");
+        }
+        var user = users.get(0);
+        return new GitLabUser(user.get("id").asLong(), user.get("username").asText());
+    }
+
     public GitLabMergeRequest mergeRequest(String project, int iid, long userId, String issueKey)
             throws IOException, InterruptedException {
         var mr = client.mergeRequest(project, iid);
